@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crime per capita by LSOA — England &amp; Wales</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root {
+    --ink: #1f2328; --ink-2: #57606a; --ink-3: #8c959f;
+    --surface: #ffffff; --line: #e3e6ea; --accent: #2370cd;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  html, body { margin: 0; height: 100%; color: var(--ink); }
+  #map { position: absolute; inset: 0; }
+  .panel {
+    position: absolute; z-index: 2; background: var(--surface); border-radius: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 4px 16px rgba(0,0,0,.08);
+  }
+  #controls { top: 12px; left: 12px; width: 352px; padding: 14px 16px;
+    max-height: calc(100% - 52px); overflow-y: auto; box-sizing: border-box; }
+  #controls h1 { font-size: 15px; margin: 0 0 2px; font-weight: 650; }
+  #controls .sub { font-size: 12px; color: var(--ink-2); margin-bottom: 12px; line-height: 1.4; }
+  label.field { display: block; font-size: 11px; font-weight: 600; color: var(--ink-2);
+    text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 4px; }
+  select, input[type=search] {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px;
+    border: 1px solid #d0d7de; border-radius: 6px; background: #fff; color: var(--ink);
+  }
+  #results { list-style: none; margin: 4px 0 0; padding: 0; max-height: 180px; overflow-y: auto; }
+  #results li { font-size: 13px; padding: 5px 6px; border-radius: 4px; cursor: pointer; }
+  #results li:hover, #results li.active { background: #eef4fc; }
+  #results li small { color: var(--ink-3); margin-left: 6px; }
+  #legend { margin-top: 14px; }
+  #legend .title { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+  #legend .row { display: flex; align-items: center; gap: 8px; font-size: 12px;
+    font-variant-numeric: tabular-nums; padding: 1px 0; }
+  #legend .sw { width: 22px; height: 12px; border-radius: 2px; flex: none; }
+  #legend .sw.none { background: #e6e6e6; }
+  .note { font-size: 11px; color: var(--ink-3); margin-top: 12px; line-height: 1.45; }
+  .note a { color: var(--ink-2); }
+
+  #tooltip { position: absolute; z-index: 3; pointer-events: none; background: rgba(31,35,40,.92);
+    color: #fff; padding: 6px 8px; border-radius: 6px; font-size: 12px; display: none;
+    white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #tooltip b { font-weight: 600; }
+
+  #detail { top: 12px; right: 12px; width: 330px; padding: 14px 16px; display: none;
+    max-height: calc(100% - 64px); overflow-y: auto; }
+  #detail .close { position: absolute; top: 8px; right: 10px; border: 0; background: none;
+    font-size: 18px; color: var(--ink-3); cursor: pointer; }
+  #detail h2 { font-size: 15px; margin: 0 22px 2px 0; }
+  #detail .meta { font-size: 12px; color: var(--ink-2); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+  .stat .v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 11px; color: var(--ink-2); }
+  #detail h3 { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
+  .bars { font-size: 12px; }
+  .bars .b { display: grid; grid-template-columns: 1fr 40px; gap: 6px; align-items: center; margin: 3px 0; }
+  .bars .lbl { display: flex; justify-content: space-between; gap: 6px; }
+  .bars .track { height: 6px; border-radius: 3px; background: #eef1f4; margin-top: 2px; }
+  .bars .fill { height: 6px; border-radius: 3px; background: var(--accent); }
+  .bars .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .bars .b.sel .lbl { font-weight: 650; }
+  #spark { width: 100%; height: 70px; display: block; }
+  #spark-tip { font-size: 12px; color: var(--ink-2); height: 16px; font-variant-numeric: tabular-nums; }
+  #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; color: var(--ink-2); z-index: 1; }
+  @media (max-width: 720px) {
+    #controls { width: auto; right: 12px; }
+    #detail { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; max-height: 45%; }
+  }
+</style>
+</head>
+<body>
+<div id="loading">Loading 36,000 areas…</div>
+<div id="map"></div>
+
+<div id="controls" class="panel">
+  <h1>Crime per capita</h1>
+  <div class="sub" id="subtitle"></div>
+
+  <label class="field" for="type">Crime type</label>
+  <select id="type"></select>
+
+  <label class="field" for="search">Find an area</label>
+  <input id="search" type="search" placeholder="Postcode, area name or code" autocomplete="off">
+  <div id="search-status" class="note" style="margin-top:4px"></div>
+  <ul id="results"></ul>
+
+  <div id="legend"></div>
+
+  <div class="note">
+    Each shade from green to red holds a tenth of LSOAs; the highest tenth is split into darker reds, running to black, for the top 5%, 2%, 0.5%, 0.2%, 0.1% and 0.05%. Above that, the last bands are evenly spaced (on a log scale) up to the highest rate.
+    The rate counts crimes recorded in an area against the people who live there, so town
+    centres, stations and retail parks with few residents show very high rates.
+    Data: <a href="https://data.police.uk/">police.uk</a> street-level crime,
+    <a href="https://www.ons.gov.uk/peoplepopulationandcommunity/populationandmigration/populationestimates/datasets/lowersuperoutputareamidyearpopulationestimates">ONS</a>
+    mid-year LSOA population estimates, ONS LSOA 2021 boundaries.
+    <br><br>
+    Scotland has no LSOAs and isn't on police.uk, so it is shown by council ward (about 15,000 residents each,
+    against about 1,600 per LSOA) on the same colour scale. Ward rates average over much larger areas, so they
+    rarely reach the extremes of the darkest LSOAs. Scottish figures are recorded crimes and offences excluding
+    road traffic offences. Unlike police.uk they don't include anti-social behaviour incidents, so they aren't
+    directly comparable with England &amp; Wales.
+    Data: <a href="https://www.scotland.police.uk/about-us/how-we-do-it/crime-data/">Police Scotland</a>
+    recorded crime by multi-member ward, <a href="https://nrscotland.gov.uk/publications/electoral-ward-population-estimates">NRS</a>
+    ward population estimates, ONS ward boundaries. Northern Ireland is not shown.
+  </div>
+</div>
+
+<div id="detail" class="panel">
+  <button class="close" aria-label="Close" onclick="closeDetail()">×</button>
+  <h2 id="d-name"></h2>
+  <div class="meta" id="d-meta"></div>
+  <div class="stats">
+    <div class="stat"><div class="v" id="d-rate"></div><div class="k">per 1,000 / year</div></div>
+    <div class="stat"><div class="v" id="d-count"></div><div class="k">crimes</div></div>
+    <div class="stat"><div class="v" id="d-pop"></div><div class="k">residents</div></div>
+  </div>
+  <div class="meta" id="d-rank"></div>
+  <h3>Crimes per month</h3>
+  <svg id="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
+  <div id="spark-tip"></div>
+  <h3 id="d-bars-title">By crime type</h3>
+  <div class="bars" id="d-bars"></div>
+</div>
+
+<div id="tooltip"></div>
+
+<script src="lsoa_data.js"></script>
+<script>
+const META = window.LSOA_META, GJ = window.LSOA_GEOJSON;
+// One continuous ramp: green -> yellow -> orange -> red -> dark red -> black.
+// Anchors sit at band positions; bands in between are blended in OKLab so steps look even.
+// Bands 0-9 are deciles (green to red); 10-19 are the extreme tail (red to black).
+const ANCHORS = [[0, "#1a9850"], [2.5, "#a6d96a"], [4.5, "#fee08b"], [7, "#fd8d3c"],
+                 [9.5, "#d7191c"], [14, "#67000d"], [19, "#000000"]];
+const RAMP = buildRamp(ANCHORS, 20);
+
+function buildRamp(anchors, n) {
+  const toLin = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  const toSrgb = c => c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+  const hexToLab = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => toLin(parseInt(hex.slice(i, i + 2), 16) / 255));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+  };
+  const labToHex = ([L, a, b]) => {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+    const rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                 -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                 -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+    return "#" + rgb.map(c => Math.round(Math.min(1, Math.max(0, toSrgb(Math.max(0, c)))) * 255)
+      .toString(16).padStart(2, "0")).join("");
+  };
+  const labs = anchors.map(([pos, hex]) => [pos, hexToLab(hex)]);
+  return Array.from({ length: n }, (_, i) => {
+    let k = 0;
+    while (k < labs.length - 2 && i > labs[k + 1][0]) k++;
+    const [p0, c0] = labs[k], [p1, c1] = labs[k + 1];
+    const t = Math.min(1, Math.max(0, (i - p0) / (p1 - p0)));
+    return labToHex(c0.map((v, j) => v + (c1[j] - v) * t));
+  });
+}
+// Upper bound of each class except the last, as a share of LSOAs
+const QUANTILES = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.98, 0.995, 0.998, 0.999, 0.9995];
+// Beyond the last quantile, too few LSOAs remain for quantiles to work, so the gap up
+// to the maximum is split into log-spaced bands instead
+const TAIL_BANDS = RAMP.length - QUANTILES.length - 1;
+const nice = v => { const m = 10 ** (Math.floor(Math.log10(v)) - 1); return Math.round(v / m) * m; };
+const NO_DATA = "#e6e6e6";
+const fmt = new Intl.NumberFormat("en-GB");
+const fmt1 = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const monthName = ym => new Date(ym + "-01").toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+
+const periodText = ms => ms.length === 1 ? monthName(ms[0]) : `${monthName(ms[0])} – ${monthName(ms[ms.length - 1])}`;
+const byCode = new Map(GJ.features.map(f => [f.properties.c, f.properties]));
+let currentKey = "a", breaks = [], sortedRates = [], sortedScot = [], selected = null, hovered = null;
+
+const SCOT = META.scotland;
+document.getElementById("subtitle").innerHTML =
+  `Crimes per 1,000 residents per year<br>England &amp; Wales by LSOA, ${periodText(META.months)}` +
+  (SCOT ? `<br>Scotland by ward, ${periodText(SCOT.months)}` : "");
+
+const typeSel = document.getElementById("type");
+typeSel.add(new Option("All crime", "a"));
+META.types.forEach((t, i) => typeSel.add(new Option(t, "t" + i)));
+
+// p.f = months of data the LSOA's police force published (0 = none)
+// p.s = 1 for Scottish wards, which only have an all-crime total
+function rateOf(p, key = currentKey) {
+  if (!p.p || !p.f || (p.s && key !== "a")) return null;
+  return (p[key] || 0) / p.p * 1000 * 12 / p.f;
+}
+
+function computeBreaks(key) {
+  // The scale comes from LSOAs only; Scottish wards are coloured on the same scale
+  const rates = [], scot = [];
+  for (const f of GJ.features) {
+    const r = rateOf(f.properties, key);
+    if (r !== null) (f.properties.s ? scot : rates).push(r);
+  }
+  rates.sort((a, b) => a - b);
+  scot.sort((a, b) => a - b);
+  sortedRates = rates;
+  sortedScot = scot;
+  const q = [];
+  for (const share of QUANTILES) q.push(rates[Math.floor(share * rates.length)]);
+  const base = q[q.length - 1], top = rates[rates.length - 1];
+  for (let k = 1; k <= TAIL_BANDS; k++) {
+    const v = base > 0 && top > base ? base * (top / base) ** (k / (TAIL_BANDS + 1)) : base;
+    q.push(nice(v));
+  }
+  // Keep breaks strictly increasing (sparse crime types have many zero rates)
+  for (let i = 1; i < q.length; i++) if (q[i] <= q[i - 1]) q[i] = q[i - 1] + 1e-9;
+  return q;
+}
+
+function rateExpr(key) {
+  return ["*", ["/", ["coalesce", ["get", key], 0], ["get", "p"]], ["/", 12000, ["get", "f"]]];
+}
+
+function fillColor(key) {
+  const step = ["step", rateExpr(key), RAMP[0]];
+  breaks.forEach((b, i) => step.push(b, RAMP[i + 1]));
+  const noData = ["any", ["==", ["get", "p"], 0], ["==", ["get", "f"], 0]];
+  if (key !== "a") noData.push(["==", ["get", "s"], 1]);  // Scotland: all crime only
+  return ["case", noData, NO_DATA, step];
+}
+
+function fmtRate(r) { return r >= 100 ? fmt.format(Math.round(r)) : fmt1.format(r); }
+
+function renderLegend() {
+  const lo = [0, ...breaks], hi = [...breaks, null];
+  const rows = RAMP.map((c, i) => {
+    const label = hi[i] === null ? `${fmtRate(lo[i])}+` : `${fmtRate(lo[i])} – ${fmtRate(hi[i])}`;
+    return `<div class="row"><span class="sw" style="background:${c}"></span>${label}</div>`;
+  }).reverse().join("");
+  const name = currentKey === "a" ? "All crime" : META.types[+currentKey.slice(1)];
+  document.getElementById("legend").innerHTML =
+    `<div class="title">${name}, per 1,000 residents per year</div>${rows}` +
+    `<div class="row"><span class="sw none"></span>No data</div>` + coverageNote();
+}
+
+const forceName = slug => slug.split("-").map(w => w === "and" ? "&" : w[0].toUpperCase() + w.slice(1)).join(" ");
+function coverageNote() {
+  const parts = Object.entries(META.forces_partial || {}).map(([f, n]) =>
+    n === 0 ? `${forceName(f)} Police published no data for this period (shown as no data)`
+            : `${forceName(f)} Police published ${n} of ${META.months.length} months (rates scaled to a year)`);
+  for (const [f, ms] of Object.entries(META.forces_fallback || {}))
+    parts.push(`${forceName(f)} Police has published no recent street-level data, so its areas use ` +
+               `${periodText(ms)} (older, so not directly comparable)`);
+  return parts.length ? `<div class="note" style="margin-top:8px">${parts.join(". ")}.</div>` : "";
+}
+
+function rankText(r, typeName, scottish) {
+  const list = scottish ? sortedScot : sortedRates;
+  const what = scottish ? "Scottish areas" : "LSOAs in England & Wales";
+  const pct = percentile(r, list);
+  if (pct < 99 && !scottish) return `Higher than ${Math.floor(pct)}% of ${what} for ${typeName.toLowerCase()}.`;
+  // Top 1% (and small sets like Scottish wards): give the rank, not a percentage
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] <= r) lo = mid + 1; else hi = mid; }
+  const rank = list.length - lo + 1;
+  const sfx = (rank % 100 >= 11 && rank % 100 <= 13) ? "th" : ({1: "st", 2: "nd", 3: "rd"}[rank % 10] || "th");
+  return `Ranks ${fmt.format(rank)}${sfx} highest of ${fmt.format(list.length)} ${what} for ${typeName.toLowerCase()}.`;
+}
+
+function percentile(r, list = sortedRates) {
+  let lo = 0, hi = list.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] < r) lo = mid + 1; else hi = mid; }
+  return lo / list.length * 100;
+}
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+  bounds: [[-6.4, 49.8], [1.9, 55.9]],
+  fitBoundsOptions: { padding: { top: 20, bottom: 20, left: 340, right: 20 } },
+  attributionControl: { compact: true },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+
+map.on("load", () => {
+  // Draw the choropleth above all basemap fills and roads, below the label layers on top
+  const layers = map.getStyle().layers;
+  let lastShape = -1;
+  layers.forEach((l, i) => { if (l.type !== "symbol") lastShape = i; });
+  const firstSymbol = layers[lastShape + 1]?.id;
+  map.addSource("lsoa", { type: "geojson", data: GJ, promoteId: "c",
+    attribution: "Crime: police.uk, Police Scotland (OGL) · Population: ONS, NRS · Boundaries: ONS (OGL)" });
+  breaks = computeBreaks(currentKey);
+  map.addLayer({ id: "lsoa-fill", type: "fill", source: "lsoa",
+    paint: { "fill-color": fillColor(currentKey), "fill-opacity": 0.88 } }, firstSymbol);
+  map.addLayer({ id: "lsoa-line", type: "line", source: "lsoa",
+    paint: { "line-color": "#ffffff", "line-opacity": ["interpolate", ["linear"], ["zoom"], 8, 0, 11, 0.6],
+             "line-width": 0.5 } }, firstSymbol);
+  map.addLayer({ id: "lsoa-hover", type: "line", source: "lsoa",
+    paint: { "line-color": "#1f2328",
+             "line-width": ["case", ["boolean", ["feature-state", "selected"], false], 2.5,
+                            ["boolean", ["feature-state", "hover"], false], 1.5, 0] } }, firstSymbol);
+  renderLegend();
+  document.getElementById("loading").remove();
+});
+
+typeSel.addEventListener("change", () => {
+  currentKey = typeSel.value;
+  breaks = computeBreaks(currentKey);
+  map.setPaintProperty("lsoa-fill", "fill-color", fillColor(currentKey));
+  renderLegend();
+  if (selected) showDetail(selected);
+});
+
+// Hover
+const tip = document.getElementById("tooltip");
+function setHover(code) {
+  if (hovered === code) return;
+  if (hovered) map.setFeatureState({ source: "lsoa", id: hovered }, { hover: false });
+  hovered = code;
+  if (hovered) map.setFeatureState({ source: "lsoa", id: hovered }, { hover: true });
+}
+map.on("mousemove", "lsoa-fill", e => {
+  const p = e.features[0].properties;
+  setHover(p.c);
+  map.getCanvas().style.cursor = "pointer";
+  const r = rateOf(p);
+  tip.innerHTML = `<b>${p.n}</b><br>${r === null ? "No data" : fmtRate(r) + " per 1,000 / yr"}` +
+    (p.mm && r !== null ? `<br><span style="opacity:.75">${periodText(p.mm.split(","))} data</span>` : "");
+  tip.style.display = "block";
+  const x = e.point.x + 14, y = e.point.y + 14;
+  tip.style.left = Math.min(x, window.innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(y, window.innerHeight - tip.offsetHeight - 8) + "px";
+});
+map.on("mouseleave", "lsoa-fill", () => {
+  setHover(null); tip.style.display = "none"; map.getCanvas().style.cursor = "";
+});
+map.on("click", "lsoa-fill", e => select(e.features[0].properties.c));
+
+// Detail panel
+function select(code, fly = false) {
+  if (selected) map.setFeatureState({ source: "lsoa", id: selected }, { selected: false });
+  selected = code;
+  map.setFeatureState({ source: "lsoa", id: code }, { selected: true });
+  showDetail(code);
+  if (fly) {
+    const f = GJ.features.find(f => f.properties.c === code);
+    const b = new maplibregl.LngLatBounds();
+    const walk = c => typeof c[0] === "number" ? b.extend(c) : c.forEach(walk);
+    walk(f.geometry.coordinates);
+    map.fitBounds(b, { padding: 120, maxZoom: 14 });
+  }
+}
+function closeDetail() {
+  if (selected) map.setFeatureState({ source: "lsoa", id: selected }, { selected: false });
+  selected = null;
+  document.getElementById("detail").style.display = "none";
+}
+
+function showDetail(code) {
+  const p = byCode.get(code);
+  const r = rateOf(p), count = p[currentKey] || 0;
+  const typeName = currentKey === "a" ? "All crime" : META.types[+currentKey.slice(1)];
+  document.getElementById("d-name").textContent = p.n;
+  document.getElementById("d-meta").textContent = `${p.c}${p.u ? " · " + p.u : ""} · ${typeName}`;
+  document.getElementById("d-rate").textContent = r === null ? "–" : fmtRate(r);
+  document.getElementById("d-count").textContent = p.f && r !== null ? fmt.format(count) : "–";
+  document.getElementById("d-pop").textContent = p.p ? fmt.format(p.p) : "–";
+  const months = p.s ? SCOT.months : p.mm ? p.mm.split(",") : META.months;
+  document.getElementById("d-rank").textContent = p.s && currentKey !== "a"
+    ? "Scottish figures are only available for all crime, so this crime type can't be shown here."
+    : !p.f
+    ? (p.mm ? "This area's 2021 LSOA code doesn't appear in its police force's older data."
+            : "The police force for this area published no street-level crime data for this period.")
+    : r === null ? "No population estimate for this area." : rankText(r, typeName, p.s)
+      + (p.mm ? ` Uses older data from ${periodText(months)}, because this area's police force hasn't published recent figures.` : "")
+      + (p.f < months.length ? ` Based on ${p.f} months of data, scaled to a year.` : "");
+
+  // Monthly sparkline (all crime)
+  const vals = p.m.split(",").map(v => v === "" ? null : Number(v)), max = Math.max(1, ...vals.filter(v => v !== null));
+  const W = 300, H = 70, pad = 4, bw = (W - pad * 2) / vals.length;
+  const svg = document.getElementById("spark");
+  svg.innerHTML = vals.map((v, i) => {
+    if (v === null) return `<g data-i="${i}"><rect x="${pad + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent"/>` +
+      `<rect x="${pad + i * bw + 1}" y="${H - 3}" width="${Math.max(1, bw - 2)}" height="3" rx="1" fill="#d0d7de"/></g>`;
+    const h = Math.max(1, v / max * (H - 10));
+    return `<g data-i="${i}"><rect x="${pad + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent"/>` +
+      `<rect x="${pad + i * bw + 1}" y="${H - h}" width="${Math.max(1, bw - 2)}" height="${h}" rx="2" fill="#338ced"/></g>`;
+  }).join("");
+  const sparkTip = document.getElementById("spark-tip");
+  sparkTip.textContent = !p.f ? "No data published" : `Peak ${fmt.format(max)} in a month · hover bars for detail`;
+  svg.querySelectorAll("g").forEach(g => {
+    g.addEventListener("mouseenter", () => {
+      const i = +g.dataset.i;
+      sparkTip.textContent = `${monthName(months[i])}: ${vals[i] === null ? "no data published" : fmt.format(vals[i]) + " crimes"}`;
+    });
+  });
+
+  // Crime type breakdown
+  document.getElementById("d-bars-title").textContent = p.s ? "By offence group" : "By crime type";
+  const rows = (p.s ? SCOT.groups.map((t, i) => ({ t, k: "g" + i, n: p["g" + i] || 0 }))
+                    : META.types.map((t, i) => ({ t, k: "t" + i, n: p["t" + i] || 0 })))
+    .filter(d => d.n > 0).sort((a, b) => b.n - a.n);
+  const top = rows.length ? rows[0].n : 1;
+  document.getElementById("d-bars").innerHTML = rows.length ? rows.map(d =>
+    `<div class="b${d.k === currentKey ? " sel" : ""}"><div><div class="lbl"><span>${d.t}</span></div>` +
+    `<div class="track"><div class="fill" style="width:${d.n / top * 100}%"></div></div></div>` +
+    `<div class="n">${fmt.format(d.n)}</div></div>`).join("") :
+    `<div class="meta">No crimes recorded in this period.</div>`;
+
+  document.getElementById("detail").style.display = "block";
+}
+
+// Search: postcodes (via postcodes.io) and LSOA names/codes
+const search = document.getElementById("search"), results = document.getElementById("results");
+const status = document.getElementById("search-status");
+const index = GJ.features.map(f => [f.properties.c, f.properties.n, (f.properties.c + " " + f.properties.n).toLowerCase()]);
+const FULL_PC = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i, OUTCODE = /^[A-Z]{1,2}\d[A-Z\d]?$/i, PC_START = /^[A-Z]{1,2}\d/i;
+let matches = [], active = -1, searchSeq = 0;
+
+function renderResults() {
+  active = -1;
+  results.innerHTML = matches.map((d, i) => `<li data-i="${i}">${d.label}<small>${d.sub}</small></li>`).join("");
+}
+search.addEventListener("input", async () => {
+  const q = search.value.trim(), ql = q.toLowerCase(), seq = ++searchSeq;
+  status.textContent = "";
+  const names = q.length < 2 ? [] : index.filter(d => d[2].includes(ql)).slice(0, 20)
+    .map(d => ({ kind: "lsoa", code: d[0], label: d[1], sub: d[0] }));
+  const pcs = [];
+  if (FULL_PC.test(q)) pcs.push({ kind: "postcode", pc: q, label: q.toUpperCase(), sub: "postcode" });
+  else if (OUTCODE.test(q)) pcs.push({ kind: "outcode", pc: q, label: q.toUpperCase(), sub: "postcode district" });
+  matches = [...pcs, ...names];
+  renderResults();
+  // Suggest full postcodes as the user types one
+  if (PC_START.test(q) && !FULL_PC.test(q) && q.length >= 3) {
+    await new Promise(r => setTimeout(r, 200));
+    if (seq !== searchSeq) return;
+    try {
+      const res = await (await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(q)}/autocomplete?limit=8`)).json();
+      if (seq !== searchSeq || !res.result) return;
+      matches = [...pcs, ...res.result.map(pc => ({ kind: "postcode", pc, label: pc, sub: "postcode" })), ...names];
+      renderResults();
+    } catch { /* offline: name search still works */ }
+  }
+});
+results.addEventListener("click", e => {
+  const li = e.target.closest("li"); if (!li) return;
+  choose(+li.dataset.i);
+});
+search.addEventListener("keydown", e => {
+  if (!matches.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    active = (active + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
+    results.querySelectorAll("li").forEach((li, i) => li.classList.toggle("active", i === active));
+  } else if (e.key === "Enter") {
+    choose(active < 0 ? 0 : active);
+  }
+});
+// Point-in-polygon fallback (e.g. a postcode whose ward code has changed)
+function areaAt(lng, lat) {
+  const inRing = ring => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  const inPoly = rings => inRing(rings[0]) && !rings.slice(1).some(inRing);
+  for (const f of GJ.features) {
+    const g = f.geometry;
+    const polys = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
+    if (polys.some(inPoly)) return f.properties.c;
+  }
+  return null;
+}
+
+async function choose(i) {
+  const m = matches[i];
+  results.innerHTML = ""; matches = []; search.value = "";
+  if (m.kind === "lsoa") { select(m.code, true); return; }
+  status.textContent = `Looking up ${m.label}…`;
+  try {
+    const url = m.kind === "postcode"
+      ? `https://api.postcodes.io/postcodes/${encodeURIComponent(m.pc)}`
+      : `https://api.postcodes.io/outcodes/${encodeURIComponent(m.pc)}`;
+    const res = await fetch(url);
+    if (!res.ok) { status.textContent = `${m.label} wasn't found.`; return; }
+    const r = (await res.json()).result;
+    if (m.kind === "outcode") {
+      status.textContent = "";
+      map.flyTo({ center: [r.longitude, r.latitude], zoom: 13 });
+      return;
+    }
+    let code = r.codes && [r.codes.lsoa21, r.codes.admin_ward].find(c => c && byCode.has(c));
+    if (!code && r.longitude) code = areaAt(r.longitude, r.latitude);
+    if (code) {
+      status.textContent = `${r.postcode} is in ${byCode.get(code).n}.`;
+      select(code, true);
+    } else {
+      status.textContent = `${r.postcode} is outside the areas this map covers.`;
+      if (r.longitude) map.flyTo({ center: [r.longitude, r.latitude], zoom: 12 });
+    }
+  } catch {
+    status.textContent = "Postcode lookup failed (needs an internet connection).";
+  }
+}
+</script>
+</body>
+</html>
