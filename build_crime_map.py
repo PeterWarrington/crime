@@ -50,6 +50,10 @@ PFA_LOOKUP_SERVICE = (
     "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/"
     "LAD22_CSP22_PFA22_EW_LU/FeatureServer/0/query"
 )
+WARD_LOOKUP_SERVICE = (
+    "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/"
+    "LSOA21_WD22_LAD22_EW_LU_v3/FeatureServer/0/query"
+)
 # police.uk archive file slugs that don't follow the slugified PFA name
 FORCE_SLUG_OVERRIDES = {"London, City of": "city-of-london", "Metropolitan Police": "metropolitan"}
 POP_SHEETS = {
@@ -267,6 +271,35 @@ def load_boundaries():
     return gj
 
 
+def load_ward_names():
+    """{LSOA 2021 code: May 2022 ward name} from the ONS best-fit lookup."""
+    cache_path = os.path.join(CACHE_DIR, "lsoa21_wd22.json")
+    if os.path.exists(cache_path):
+        with open(cache_path) as f:
+            return json.load(f)
+    log("Downloading LSOA 2021 to ward lookup...")
+    wards, offset = {}, 0
+    while True:
+        page = fetch_json(WARD_LOOKUP_SERVICE, {
+            "where": "1=1",
+            "outFields": "LSOA21CD,WD22NM",
+            "f": "json",
+            "orderByFields": "ObjectId",
+            "resultOffset": offset,
+            "resultRecordCount": 1000,
+        })
+        feats = page.get("features", [])
+        wards.update((f["attributes"]["LSOA21CD"], f["attributes"]["WD22NM"]) for f in feats)
+        offset += len(feats)
+        if not feats or not page.get("exceededTransferLimit"):
+            break
+    log(f"  {len(wards):,} LSOAs")
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    with open(cache_path, "w") as f:
+        json.dump(wards, f)
+    return wards
+
+
 def force_slug(pfa_name):
     if pfa_name in FORCE_SLUG_OVERRIDES:
         return FORCE_SLUG_OVERRIDES[pfa_name]
@@ -318,6 +351,7 @@ def main():
         fallback[force] = (fmonths, fb_type, fb_month)
     anchors = load_all_population_anchors()
     boundaries = load_boundaries()
+    wards = load_ward_names()
 
     type_totals = Counter()
     for c in by_type.values():
@@ -360,7 +394,8 @@ def main():
             pop = sum(pop_for(m) for m in covered) / len(covered)
         new = {
             "c": code,
-            "n": props["LSOA21NM"],
+            # e.g. "South Cambridgeshire 006F (Histon & Impington)"
+            "n": f"{props['LSOA21NM']} ({wards[code]})" if code in wards else props["LSOA21NM"],
             "u": (props.get("RUC21NM") or "").split(":")[0],
             "p": round(pop) if pop else 0,
             "f": len(covered),  # months of data; 0 = force published nothing
@@ -375,7 +410,7 @@ def main():
                 new[f"t{type_idx[t]}"] = round(n)
         feat["properties"] = new
         rate = total / pop * 1000 * 12 / len(covered) if pop else None
-        rows.append((code, props["LSOA21NM"], new["u"], force or "", len(covered), total, new["p"], rate))
+        rows.append((code, new["n"], new["u"], force or "", len(covered), total, new["p"], rate))
     if no_force:
         log(f"  warning: no police force found for local authorities {sorted(no_force)}")
 
